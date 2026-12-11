@@ -201,7 +201,12 @@ mod_model_selection_ui <- function(id){
                               fluidRow(
                                 div(style = "width: 100%; max-width: 800px;",
                                     tags$hr(class="gradient-hr"),
-                                    h4("Download Fitted Model Object", class = "panel-title"),
+                                    h4("Examine Fitted Model Object", class = "panel-title"),
+                                    ### key fitted model parameters
+                                    column(12,
+                                           uiOutput(ns("examine_model_object_ui"))
+                                    ),
+                                    ### optional download of the full fitted model object
                                     column(12,
                                            uiOutput(ns("download_model_object_ui"))
                                     )
@@ -1631,33 +1636,149 @@ mod_model_selection_server <-  function(id,CountryInfo,AnalysisInfo,MetaInfo,par
 
 
     ###############################################################
-    ### download fitted model object
+    ### examine (and optionally download) fitted model object
+    ###############################################################
+
+    ### look up a fitted model object by method / admin level
+    get_fitted_model <- function(tmp.method, tmp.adm) {
+      fitted_list <- AnalysisInfo$model_res_list()
+      if (is.null(fitted_list) || is.null(tmp.method) || is.null(tmp.adm)) {
+        return(NULL)
+      }
+      fitted_list[[tmp.method]][[tmp.adm]]
+    }
+
+    ###############################################################
+    ### examine fitted model object: key parameter table
+    ###############################################################
+
+    examine_model_object <- reactive({
+      req(input$examine_model_method)
+      req(input$examine_model_admin)
+      get_fitted_model(input$examine_model_method, input$examine_model_admin)
+    })
+
+    output$examine_model_object_ui <- renderUI({
+      req(col_names())
+
+      ### both dropdowns start empty (placeholder only), so nothing is
+      ### displayed until the user picks a model type and an admin area
+      empty_start <- list(
+        onInitialize = I('function() { this.setValue(""); }')
+      )
+
+      tagList(
+        tags$h5(
+          "Optional - Key parameters of the fitted model (posterior summaries)",
+          style = "font-size: large; font-weight: 600; margin-top: 10px; margin-bottom: 12px;"
+        ),
+        fluidRow(
+          column(6,
+                 selectizeInput(
+                   inputId = ns("examine_model_method"),
+                   label = "Model Type:",
+                   choices = stats::setNames(row_names, method_names),
+                   width = "100%",
+                   options = c(list(placeholder = "Select a model type..."), empty_start)
+                 )
+          ),
+          column(6,
+                 selectizeInput(
+                   inputId = ns("examine_model_admin"),
+                   label = "Admin Area:",
+                   choices = labeled_admin_choices(col_names(), CountryInfo$country()),
+                   width = "100%",
+                   options = c(list(placeholder = "Select an admin area..."), empty_start)
+                 )
+          )
+        ),
+        uiOutput(ns("examine_model_object_status"))
+      )
+    })
+
+    output$examine_model_object_status <- renderUI({
+      ### show nothing until both a model type and an admin area are chosen
+      req(input$examine_model_method)
+      req(input$examine_model_admin)
+
+      tmp.method <- input$examine_model_method
+      tmp.adm <- input$examine_model_admin
+      tmp.method.display <- method_names[match(tmp.method, row_names)]
+      tmp.adm.display <- admin_level_label(tmp.adm, CountryInfo$country())
+
+      msg_div <- function(txt, col = "#666") {
+        tags$div(style = paste0("font-size: large; color: ", col, "; margin-top: 10px; margin-bottom: 30px;"), txt)
+      }
+
+      ### FH and Unit-level models are not valid at the National level in the selection table.
+      if (tmp.adm == "National" && tmp.method %in% c("FH", "Unit")) {
+        return(msg_div(paste0(tmp.method.display, " is not available at the National level.")))
+      }
+
+      tmp.model <- examine_model_object()
+
+      if (is.null(tmp.model)) {
+        return(msg_div(paste0("No fitted model object is currently available for ", tmp.method.display,
+                              " at ", tmp.adm.display, "."), col = "#b36b00"))
+      }
+
+      if (tmp.method == "Direct") {
+        return(msg_div(paste0("Direct estimates are design-based (survey-weighted) estimates, ",
+                              "so there are no fitted model parameters to display. ",
+                              "The object can still be downloaded below.")))
+      }
+
+      param.tab <- tryCatch(get_model_param_table(tmp.model, tmp.method), error = function(e) NULL)
+
+      if (is.null(param.tab) || nrow(param.tab) == 0) {
+        return(msg_div(paste0("Model parameters could not be extracted from the fitted ", tmp.method.display,
+                              " object at ", tmp.adm.display, "."), col = "#b36b00"))
+      }
+
+      info.lines <- tryCatch(get_model_info_lines(tmp.model, tmp.method), error = function(e) character(0))
+
+      tagList(
+        div(render_param_table_html(param.tab, digits = 3),
+            style = "margin-top: 5px;"),
+        tags$div(
+          style = "font-size: 14px; color: #555; margin-top: 10px; margin-bottom: 25px; line-height: 1.5;",
+          lapply(info.lines, function(x) tags$div(HTML(x))),
+          tags$div(HTML(paste0("Fixed effects are on the logit scale. Precisions are reported as standard deviations (SD = 1/&radic;&tau;). ",
+                               "2.5% / 97.5% columns give the 95% posterior credible interval.")))
+        )
+      )
+    })
+
+    ### keep the download dropdowns in step with the model being examined
+    observeEvent(list(input$examine_model_method, input$examine_model_admin), {
+      req(input$examine_model_method, input$examine_model_admin)
+      updateSelectInput(session, "download_model_method", selected = input$examine_model_method)
+      updateSelectInput(session, "download_model_admin", selected = input$examine_model_admin)
+    }, ignoreInit = TRUE)
+
+    ###############################################################
+    ### optional: download fitted model object
     ###############################################################
 
     fitted_model_object <- reactive({
       req(input$download_model_method)
       req(input$download_model_admin)
-
-      fitted_list <- AnalysisInfo$model_res_list()
-      if (is.null(fitted_list)) {
-        return(NULL)
-      }
-
-      tmp.model <- fitted_list[[input$download_model_method]][[input$download_model_admin]]
-      if (is.null(tmp.model)) {
-        return(NULL)
-      }
-
-      tmp.model
+      get_fitted_model(input$download_model_method, input$download_model_admin)
     })
 
     output$download_model_object_ui <- renderUI({
       req(col_names())
 
+      ### start from the model currently being examined, if any
+      init.method <- isolate(input$examine_model_method)
+      init.adm <- isolate(input$examine_model_admin)
+      if (is.null(init.method) || !init.method %in% row_names) init.method <- row_names[1]
+      if (is.null(init.adm) || !init.adm %in% col_names()) init.adm <- col_names()[1]
+
       tagList(
-        tags$p(
-          "(Optional - not required)",
-          style = "font-size: large; margin-bottom: 12px;"
+        tags$h5(
+          "Optional - Download Fitted Model Object",
+          style = "font-size: large; font-weight: 600; margin-top: 10px; margin-bottom: 12px;"
         ),
         fluidRow(
           column(6,
@@ -1665,7 +1786,7 @@ mod_model_selection_server <-  function(id,CountryInfo,AnalysisInfo,MetaInfo,par
                    inputId = ns("download_model_method"),
                    label = "Model Type:",
                    choices = stats::setNames(row_names, method_names),
-                   selected = row_names[1],
+                   selected = init.method,
                    width = "100%"
                  )
           ),
@@ -1674,7 +1795,7 @@ mod_model_selection_server <-  function(id,CountryInfo,AnalysisInfo,MetaInfo,par
                    inputId = ns("download_model_admin"),
                    label = "Admin Area:",
                    choices = labeled_admin_choices(col_names(), CountryInfo$country()),
-                   selected = col_names()[1],
+                   selected = init.adm,
                    width = "100%"
                  )
           )

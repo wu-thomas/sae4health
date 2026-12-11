@@ -97,7 +97,12 @@ mod_result_tabulate_server <- function(id,CountryInfo,AnalysisInfo,MetaInfo){
     row_names <- c("Direct", "FH", "Unit")
     nrows <- length(row_names)
 
-    col_names <- reactive({ CountryInfo$GADM_analysis_levels()    })
+    ### only sub-national (admin level > 0) results are tabulated;
+    ### the National level is excluded from the choices
+    col_names <- reactive({
+      adm.levels <- CountryInfo$GADM_analysis_levels()
+      adm.levels[adm.levels != "National"]
+    })
     ncols <- reactive({ length(col_names()) })
 
     observeEvent(col_names(), {
@@ -107,6 +112,16 @@ mod_result_tabulate_server <- function(id,CountryInfo,AnalysisInfo,MetaInfo){
 
 
     output$text_display <- renderUI({
+
+      ### no sub-national level available for tabulation
+      if (length(col_names()) == 0) {
+        return(HTML(paste0(
+          "<p style='font-size: large;'>",
+          "Results are only tabulated at sub-national (Admin-1 and finer) levels. ",
+          "No sub-national admin level is currently selected for analysis.",
+          "</p>"
+        )))
+      }
 
       ### return empty map if no subnational level selected
       if (length(input$selected_adm) == 0 || input$selected_adm == "") {
