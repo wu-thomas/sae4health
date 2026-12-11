@@ -158,13 +158,15 @@ mod_res_visual_scatter_server <- function(id,CountryInfo,AnalysisInfo,MetaInfo){
       }
     })
 
+    ### static figure downloads (PDF / PNG) are offered in both the
+    ### interactive and static views; the file is always the static plot
     output$download_button_ui <- renderUI({
-      if (input$Interactive_Ind) {  # HTML download
-        return(NULL)
-      } else {
+      tagList(
         downloadButton(ns("download_static"), "Download as PDF", icon = icon("download"),
-                       class = "btn-primary")
-      }
+                       class = "btn-primary"),
+        downloadButton(ns("download_static_png"), "Download as PNG", icon = icon("download"),
+                       class = "btn-primary", style = "margin-left: 8px;")
+      )
     })
 
 
@@ -326,9 +328,9 @@ mod_res_visual_scatter_server <- function(id,CountryInfo,AnalysisInfo,MetaInfo){
 
 
 
-    static.plot.to.download <- reactiveVal(NULL)
-
-    output$plot_static <- renderPlot({
+    ### build the static scatter plot once; used by the static view and
+    ### by the PDF / PNG downloads (so downloads also work in interactive view)
+    scatter_static_plot <- reactive({
 
       if (length(input$selected_adm) == 0 || input$selected_adm == "") {
         return(NULL)
@@ -349,70 +351,74 @@ mod_res_visual_scatter_server <- function(id,CountryInfo,AnalysisInfo,MetaInfo){
       ### load results
       model_res_all <- AnalysisInfo$model_res_list()
 
-      strat.gadm.level <- CountryInfo$GADM_strata_level()
-
       model_res_x <- model_res_all[[selected_method_x]][[selected_adm]]
       model_res_y <- model_res_all[[selected_method_y]][[selected_adm]]
 
-      ### plot
       if(is.null(model_res_x)|selected_adm=='National'|is.null(model_res_y)){
-
         return(NULL)
-
-      }else{
-
-        method_match <- c(
-          "Direct" = "Direct estimates",
-          "Unit" = "Unit-level model estimates",
-          "FH" = "Area-level model estimates"
-        )
-
-        label_x <- method_match[selected_method_x]
-        label_y <- method_match[selected_method_y]
-
-
-        plot.static <- scatter.plot( res.obj.x = model_res_x,
-                                          res.obj.y = model_res_y,
-                                          value.to.plot = selected_measure,
-                                          model.gadm.level = admin_to_num(selected_adm),
-                                          strata.gadm.level = CountryInfo$GADM_strata_level(),
-                                          label.x = label_x,
-                                          label.y = label_y,
-                                          plot.title=NULL,
-                                          interactive=F)
-
-        static.plot.to.download(plot.static)
       }
-      #prev.map.static.output(prev.static.plot)
-      #message(paste0(input$prev_map$lng,'_',input$map_center$lat,'_', input$map_zoom))
-      return(plot.static)
 
+      method_match <- c(
+        "Direct" = "Direct estimates",
+        "Unit" = "Unit-level model estimates",
+        "FH" = "Area-level model estimates"
+      )
+
+      label_x <- method_match[selected_method_x]
+      label_y <- method_match[selected_method_y]
+
+      scatter.plot( res.obj.x = model_res_x,
+                    res.obj.y = model_res_y,
+                    value.to.plot = selected_measure,
+                    model.gadm.level = admin_to_num(selected_adm),
+                    strata.gadm.level = CountryInfo$GADM_strata_level(),
+                    label.x = label_x,
+                    label.y = label_y,
+                    plot.title=NULL,
+                    interactive=F)
     })
+
+    output$plot_static <- renderPlot({
+      scatter_static_plot()
+    })
+
+    ### informative file name (without extension)
+    scatter_file_prefix <- function() {
+      DHS_country_code <- DHS.country.meta[DHS.country.meta$CountryName == CountryInfo$country(),]$DHS_CountryCode
+
+      file.prefix <- paste0(DHS_country_code,CountryInfo$svyYear_selected(),'_',
+                            CountryInfo$svy_indicator_var(),'_',
+                            input$selected_adm,'_',
+                            input$selected_measure)
+      gsub("[-.]", "_", file.prefix)
+    }
 
     output$download_static <- downloadHandler(
       filename = function() {
-
-        ### informative file name
-        DHS_country_code <- DHS.country.meta[DHS.country.meta$CountryName == CountryInfo$country(),]$DHS_CountryCode
-
-        file.prefix <- paste0(DHS_country_code,CountryInfo$svyYear_selected(),'_',
-                              CountryInfo$svy_indicator_var(),'_',
-                              input$selected_adm,'_',
-                              input$selected_measure)
-        file.prefix <- gsub("[-.]", "_", file.prefix)
-
-        return(paste0(file.prefix,'_scatter.pdf'))
-
+        paste0(scatter_file_prefix(), '_scatter.pdf')
       },
-
       content = function(file) {
-        # Create the PDF
-        grDevices::pdf(file, width = 10, height = 10)  # Set width and height of the PDF
-        print(static.plot.to.download())  # Print the plot to the PDF
-        grDevices::dev.off()  # Close the PDF
+        plot.static <- scatter_static_plot()
+        validate(need(!is.null(plot.static), "No scatter plot is available for download."))
+        grDevices::pdf(file, width = 10, height = 10)
+        print(plot.static)
+        grDevices::dev.off()
       }
     )
 
+    output$download_static_png <- downloadHandler(
+      filename = function() {
+        paste0(scatter_file_prefix(), '_scatter.png')
+      },
+      content = function(file) {
+        plot.static <- scatter_static_plot()
+        validate(need(!is.null(plot.static), "No scatter plot is available for download."))
+        png.type <- if (isTRUE(capabilities("cairo"))) "cairo" else getOption("bitmapType")
+        grDevices::png(file, width = 10, height = 10, units = "in", res = 300, type = png.type)
+        print(plot.static)
+        grDevices::dev.off()
+      }
+    )
 
   })
 }
