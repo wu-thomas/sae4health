@@ -294,8 +294,8 @@ get_model_info_lines <- function(model.obj, method) {
 #' @noRd
 render_param_table_html <- function(param.tab, digits = 3) {
 
-  num.cols <- c('Mean', 'Lower', 'Upper')
-  col.labels <- c('Posterior Mean', '2.5%', '97.5%')
+  num.cols <- c('Median', 'Lower', 'Upper')
+  col.labels <- c('Posterior Median', '2.5%', '97.5%')
 
   fmt <- function(v) ifelse(is.na(v), '&ndash;', formatC(v, format = 'f', digits = digits))
 
