@@ -47,8 +47,27 @@ RUN --mount=type=secret,id=github_pat \
         project = '/srv/shiny-server', \
         lockfile = '/srv/shiny-server/renv.lock', \
         repos = getOption('repos'), \
+        exclude = 'INLA', \
         prompt = FALSE \
       )"
+
+# Install the INLA version pinned in renv.lock directly from its tarball URL.
+# renv can't reliably locate older INLA releases (INLA's repo index lists only
+# the newest one), and the large tarball needs a long timeout plus retries.
+RUN R -e "options(timeout = 3600); \
+      v <- renv::lockfile_read('/srv/shiny-server/renv.lock')\$Packages\$INLA\$Version; \
+      url <- sprintf('https://inla.r-inla-download.org/R/testing/src/contrib/INLA_%s.tar.gz', v); \
+      dest <- file.path(tempdir(), basename(url)); \
+      libs <- unique(c(renv::paths\$library(project = '/srv/shiny-server'), .libPaths())); \
+      lib <- dirname(find.package('fmesher', lib.loc = libs)); \
+      for (i in 1:3) { \
+        ok <- !inherits(try(download.file(url, dest, mode = 'wb')), 'try-error') && isTRUE(file.size(dest) > 1e6); \
+        if (ok) break; \
+        Sys.sleep(30 * i) \
+      }; \
+      if (!ok) stop('Could not download ', url); \
+      install.packages(dest, repos = NULL, type = 'source', lib = lib); \
+      if (!requireNamespace('INLA', lib.loc = c(lib, .libPaths()))) stop('INLA failed to install')"
 
 COPY . .
 
